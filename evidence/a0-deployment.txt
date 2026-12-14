@@ -1,0 +1,121 @@
+# Deployment: what exists and how it is secured (captured 14 Dec 2026)
+$ az resource list -g rg-cc-a4-quirce --query "[].{name:name,type:type,location:location}" -o table
+Name                 Location
+-------------------  -------------
+id-cc-a4             swedencentral
+stcca4q25514         swedencentral
+cosmos-cc-a4-q25514  swedencentral
+aoai-cc-a4-q25514    swedencentral
+crcca4q25514         swedencentral
+aci-cc-a4            swedencentral
+
+$ az storage account show -g rg-cc-a4-quirce -n stcca4q25514 --query "{kind:kind,sku:sku.name,accessTier:accessTier,allowSharedKeyAccess:allowSharedKeyAccess,allowBlobPublicAccess:allowBlobPublicAccess}"
+{
+  "accessTier": "Hot",
+  "allowBlobPublicAccess": false,
+  "allowSharedKeyAccess": false,
+  "kind": "StorageV2",
+  "sku": "Standard_LRS"
+}
+
+$ az cosmosdb show -g rg-cc-a4-quirce -n cosmos-cc-a4-q25514 --query "{capabilities:capabilities[].name,disableLocalAuth:disableLocalAuth}"
+{
+  "capabilities": [
+    "EnableServerless"
+  ],
+  "disableLocalAuth": true
+}
+
+$ az cosmosdb sql container show -g rg-cc-a4-quirce -a cosmos-cc-a4-q25514 -d support -n tickets --query "resource.{partitionKey:partitionKey.paths,excluded:indexingPolicy.excludedPaths[].path,composite:indexingPolicy.compositeIndexes}"
+{
+  "composite": [
+    [
+      {
+        "order": "ascending",
+        "path": "/category"
+      },
+      {
+        "order": "descending",
+        "path": "/createdAt"
+      }
+    ]
+  ],
+  "excluded": [
+    "/body/?",
+    "/summary/?",
+    "/\"_etag\"/?"
+  ],
+  "partitionKey": [
+    "/customerId"
+  ]
+}
+
+$ az cognitiveservices account show -g rg-cc-a4-quirce -n aoai-cc-a4-q25514 --query "{kind:kind,endpoint:properties.endpoint,disableLocalAuth:properties.disableLocalAuth}"
+{
+  "disableLocalAuth": true,
+  "endpoint": "https://aoai-cc-a4-q25514.openai.azure.com/",
+  "kind": "OpenAI"
+}
+
+$ az cognitiveservices account deployment show -g rg-cc-a4-quirce -n aoai-cc-a4-q25514 --deployment-name ticket-triage --query "{model:properties.model,sku:sku,rateLimits:properties.rateLimits[].{key:key,count:count,periodSeconds:renewalPeriod}}"
+{
+  "model": {
+    "callRateLimit": null,
+    "format": "OpenAI",
+    "name": "gpt-5.4-mini",
+    "publisher": null,
+    "source": null,
+    "sourceAccount": null,
+    "version": "2026-03-17"
+  },
+  "rateLimits": [
+    {
+      "count": 3.0,
+      "key": "request",
+      "periodSeconds": 60.0
+    },
+    {
+      "count": 3000.0,
+      "key": "token",
+      "periodSeconds": 60.0
+    }
+  ],
+  "sku": {
+    "capacity": 3,
+    "family": null,
+    "name": "DataZoneStandard",
+    "size": null,
+    "tier": null
+  }
+}
+
+$ az role assignment list -g rg-cc-a4-quirce --query "[].{role:roleDefinitionName,principalType:principalType,scope:scope}" -o table
+
+
+$ az cosmosdb sql role assignment list -g rg-cc-a4-quirce -a cosmos-cc-a4-q25514 --query "[].{role:roleDefinitionId,scope:scope}" -o table
+Role                                                                                                                                                                                                            Scope
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------  ------------------------------------------------------------------------------------------------------------------------------------------------------
+/subscriptions/<subscription-id>/resourceGroups/rg-cc-a4-quirce/providers/Microsoft.DocumentDB/databaseAccounts/cosmos-cc-a4-q25514/sqlRoleDefinitions/00000000-0000-0000-0000-000000000002  /subscriptions/<subscription-id>/resourceGroups/rg-cc-a4-quirce/providers/Microsoft.DocumentDB/databaseAccounts/cosmos-cc-a4-q25514
+/subscriptions/<subscription-id>/resourceGroups/rg-cc-a4-quirce/providers/Microsoft.DocumentDB/databaseAccounts/cosmos-cc-a4-q25514/sqlRoleDefinitions/00000000-0000-0000-0000-000000000002  /subscriptions/<subscription-id>/resourceGroups/rg-cc-a4-quirce/providers/Microsoft.DocumentDB/databaseAccounts/cosmos-cc-a4-q25514
+
+$ az container show -g rg-cc-a4-quirce -n aci-cc-a4 --query "{state:instanceView.state,image:containers[0].image,ip:ipAddress.ip,identity:identity.type,registry:imageRegistryCredentials[0].server,env:containers[0].environmentVariables[].name}"
+{
+  "env": [
+    "AZURE_CLIENT_ID",
+    "STORAGE_ACCOUNT_URL",
+    "COSMOS_ENDPOINT",
+    "OPENAI_ENDPOINT",
+    "OPENAI_DEPLOYMENT",
+    "POLL_SECONDS"
+  ],
+  "identity": "UserAssigned",
+  "image": "crcca4q25514.azurecr.io/cc-a4-pipeline:1.0",
+  "ip": "9.223.54.3",
+  "registry": "crcca4q25514.azurecr.io",
+  "state": "Running"
+}
+
+# The account keys really are off: a key-based call is refused
+$ az storage blob list --account-name stcca4q25514 -c incoming --auth-mode key -o table
+ERROR: Key based authentication is not permitted on this storage account.
+ErrorCode:KeyBasedAuthenticationNotPermitted

@@ -1,0 +1,16 @@
+# Ingest: all ten sample files uploaded at once, with my Entra identity (no key)
+2026-12-14T17:55:24Z
+$ az storage blob upload-batch --account-name stcca4q25514 -d incoming -s sample-data --auth-mode login -o table
+
+Blob                                                              Last Modified              Type              ETag
+----------------------------------------------------------------  -------------------------  ----------------  -------------------
+https://stcca4q25514.blob.core.windows.net/incoming/T-1008.json   2026-12-14T17:55:25+00:00  application/json  "0x8DF5A0B6E35C3AB"
+https://stcca4q25514.blob.core.windows.net/incoming/T-1006.json   2026-12-14T17:55:25+00:00  application/json  "0x8DF5A0B6E3F0EAB"
+https://stcca4q25514.blob.core.windows.net/incoming/T-1001.json   2026-12-14T17:55:25+00:00  application/json  "0x8DF5A0B6E4832AB"
+https://stcca4q25514.blob.core.windows.net/incoming/T-1003.json   2026-12-14T17:55:25+00:00  application/json  "0x8DF5A0B6E5156AF"
+https://stcca4q25514.blob.core.windows.net/incoming/T-1007.json   2026-12-14T17:55:25+00:00  application/json  "0x8DF5A0B6E5A7AAE"
+https://stcca4q25514.blob.core.windows.net/incoming/T-1002.json   2026-12-14T17:55:25+00:00  application/json  "0x8DF5A0B6E6377AE"
+https://stcca4q25514.blob.core.windows.net/incoming/T-1005.json   2026-12-14T17:55:25+00:00  application/json  "0x8DF5A0B6E6D10B0"
+https://stcca4q25514.blob.core.windows.net/incoming/T-1004.json   2026-12-14T17:55:25+00:00  application/json  "0x8DF5A0B6E760DB2"
+https://stcca4q25514.blob.core.windows.net/incoming/T-BAD-2.json  2026-12-14T17:55:25+00:00  application/json  "0x8DF5A0B6E801BB1"
+https://stcca4q25514.blob.core.windows.net/incoming/T-BAD-1.json  2026-12-14T17:55:25+00:00  application/json  "0x8DF5A0B6E8918B6"

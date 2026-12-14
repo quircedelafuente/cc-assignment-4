@@ -1,0 +1,92 @@
+# AI failure and recovery
+# The same container group was re-created with AI_TIMEOUT=0.05 (a 50 ms read timeout), so every AI call times out.
+# Ticket T-1009 is uploaded. It is stored at once; the AI step fails and the ticket is parked as pending.
+
+$ az container logs -g rg-cc-a4-quirce -n aci-cc-a4      # degraded container
+2026-12-14 17:57:52,874 pipeline INFO worker polling incoming every 10s
+2026-12-14 17:57:52,933 waitress INFO Serving on http://0.0.0.0:8000
+2026-12-14 17:58:13,614 pipeline INFO ticket T-1009 stored for customer C002 (9.71 RU)
+2026-12-14 17:58:14,948 ai WARNING AI call failed: APITimeoutError (attempt 1/5), backing off 2.9s
+2026-12-14 17:58:17,937 ai WARNING AI call failed: APITimeoutError (attempt 2/5), backing off 4.6s
+2026-12-14 17:58:22,653 ai WARNING AI call failed: APITimeoutError (attempt 3/5), backing off 8.4s
+2026-12-14 17:58:31,166 ai WARNING AI call failed: APITimeoutError (attempt 4/5), backing off 16.5s
+2026-12-14 17:58:47,773 ai WARNING AI call failed: APITimeoutError (attempt 5/5), backing off 32.3s
+2026-12-14 17:58:47,774 pipeline ERROR ticket T-1009 not enriched (pass 1/3): gave up after 5 attempts: APITimeoutError
+2026-12-14 17:58:47,897 ai WARNING AI call failed: APITimeoutError (attempt 1/5), backing off 2.3s
+2026-12-14 17:58:50,299 ai WARNING AI call failed: APITimeoutError (attempt 2/5), backing off 4.2s
+2026-12-14 17:58:54,611 ai WARNING AI call failed: APITimeoutError (attempt 3/5), backing off 8.3s
+
+# (The last line of each pass says "backing off" but the pass ends there; the next pass,
+#  started at 17:58:47, was cut short when the container group was replaced.)
+
+# While the AI service is unavailable the ticket is already queryable, without enrichment
+$ curl -s "http://9.223.54.3:8000/tickets/T-1009?customerId=C002"
+{
+    "item": {
+        "ai": {
+            "error": "gave up after 5 attempts: APITimeoutError",
+            "lastTriedAt": "2026-12-14T17:58:47+00:00",
+            "passes": 1,
+            "status": "pending"
+        },
+        "category": null,
+        "channel": "email",
+        "createdAt": "2026-12-10T12:12:00Z",
+        "customerId": "C002",
+        "id": "T-1009",
+        "priority": null,
+        "sentiment": null,
+        "subject": "Refund for cancelled order 55990",
+        "summary": null
+    },
+    "requestCharge": 1.0
+}
+$ curl -s http://9.223.54.3:8000/stats
+{
+    "byStatus": {
+        "done": 8,
+        "failed": 0,
+        "pending": 1
+    }
+}
+
+# The container group is re-created with the normal timeout. The worker's retry pass picks up the pending ticket.
+$ az container logs -g rg-cc-a4-quirce -n aci-cc-a4      # recovered container
+2026-12-14 17:59:41,733 pipeline INFO worker polling incoming every 10s
+2026-12-14 17:59:41,760 waitress INFO Serving on http://0.0.0.0:8000
+2026-12-14 17:59:44,073 pipeline INFO ticket T-1009 enriched: billing/high/negative in 1702 ms (1 attempt(s))
+
+$ curl -s "http://9.223.54.3:8000/tickets/T-1009?customerId=C002"
+{
+    "item": {
+        "ai": {
+            "attempts": 1,
+            "enrichedAt": "2026-12-14T17:59:44+00:00",
+            "error": null,
+            "lastTriedAt": "2026-12-14T17:58:47+00:00",
+            "latencyMs": 1702,
+            "model": "gpt-5.4-mini-2026-03-17",
+            "passes": 2,
+            "status": "done",
+            "tokens": 203
+        },
+        "category": "billing",
+        "channel": "email",
+        "createdAt": "2026-12-10T12:12:00Z",
+        "customerId": "C002",
+        "id": "T-1009",
+        "priority": "high",
+        "sentiment": "negative",
+        "subject": "Refund for cancelled order 55990",
+        "summary": "Customer cancelled order 55990 within the refund window and is still waiting for a 129 EUR refund to be processed."
+    },
+    "requestCharge": 1.0
+}
+$ curl -s http://9.223.54.3:8000/stats
+{
+    "byStatus": {
+        "done": 9,
+        "failed": 0,
+        "pending": 0
+    }
+}

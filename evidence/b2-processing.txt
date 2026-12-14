@@ -1,0 +1,91 @@
+# Worker log for the batch: store first, then enrich; 429s waited out as Retry-After says
+$ az container logs -g rg-cc-a4-quirce -n aci-cc-a4
+2026-12-14 17:54:24,968 pipeline INFO worker polling incoming every 10s
+2026-12-14 17:54:24,995 waitress INFO Serving on http://0.0.0.0:8000
+2026-12-14 17:55:26,055 pipeline INFO ticket T-1001 stored for customer C001 (9.71 RU)
+2026-12-14 17:55:28,174 pipeline INFO ticket T-1001 enriched: billing/high/negative in 2119 ms (1 attempt(s))
+2026-12-14 17:55:28,251 pipeline INFO ticket T-1002 stored for customer C001 (9.71 RU)
+2026-12-14 17:55:29,070 pipeline INFO ticket T-1002 enriched: account/high/negative in 819 ms (1 attempt(s))
+2026-12-14 17:55:29,139 pipeline INFO ticket T-1003 stored for customer C002 (9.71 RU)
+2026-12-14 17:55:30,513 pipeline INFO ticket T-1003 enriched: shipping/medium/negative in 1374 ms (1 attempt(s))
+2026-12-14 17:55:30,595 pipeline INFO ticket T-1004 stored for customer C002 (9.71 RU)
+2026-12-14 17:55:31,344 pipeline INFO ticket T-1004 enriched: technical/low/positive in 749 ms (1 attempt(s))
+2026-12-14 17:55:31,412 pipeline INFO ticket T-1005 stored for customer C003 (9.71 RU)
+2026-12-14 17:55:31,574 ai WARNING 429 rate limited (attempt 1/5), waiting 16.0s as Retry-After says
+2026-12-14 17:55:48,206 pipeline INFO ticket T-1005 enriched: technical/high/negative in 633 ms (2 attempt(s))
+2026-12-14 17:55:48,274 pipeline INFO ticket T-1006 stored for customer C003 (9.71 RU)
+2026-12-14 17:55:48,484 ai WARNING 429 rate limited (attempt 1/5), waiting 19.4s as Retry-After says
+2026-12-14 17:56:08,760 pipeline INFO ticket T-1006 enriched: billing/medium/neutral in 854 ms (2 attempt(s))
+2026-12-14 17:56:08,833 pipeline INFO ticket T-1007 stored for customer C001 (9.71 RU)
+2026-12-14 17:56:09,037 ai WARNING 429 rate limited (attempt 1/5), waiting 18.7s as Retry-After says
+2026-12-14 17:56:28,632 pipeline INFO ticket T-1007 enriched: account/low/neutral in 871 ms (2 attempt(s))
+2026-12-14 17:56:28,709 pipeline INFO ticket T-1008 stored for customer C004 (9.71 RU)
+2026-12-14 17:56:29,066 ai WARNING 429 rate limited (attempt 1/5), waiting 18.9s as Retry-After says
+2026-12-14 17:56:48,929 pipeline INFO ticket T-1008 enriched: shipping/high/negative in 983 ms (2 attempt(s))
+2026-12-14 17:56:48,968 pipeline ERROR blob T-BAD-1.json rejected to poison: missing fields: createdAt, channel, body
+2026-12-14 17:56:48,994 pipeline ERROR blob T-BAD-2.json rejected to poison: Expecting value: line 1 column 1 (char 0)
+
+
+# Blob containers afterwards
+$ az storage blob list --account-name stcca4q25514 -c incoming --auth-mode login --include m --query "[].{name:name,tier:properties.blobTier,metadata:metadata}" -o json
+[]
+$ az storage blob list --account-name stcca4q25514 -c processed --auth-mode login --include m --query "[].{name:name,tier:properties.blobTier,metadata:metadata}" -o json
+[
+  {
+    "metadata": null,
+    "name": "T-1001.json",
+    "tier": "Hot"
+  },
+  {
+    "metadata": null,
+    "name": "T-1002.json",
+    "tier": "Hot"
+  },
+  {
+    "metadata": null,
+    "name": "T-1003.json",
+    "tier": "Hot"
+  },
+  {
+    "metadata": null,
+    "name": "T-1004.json",
+    "tier": "Hot"
+  },
+  {
+    "metadata": null,
+    "name": "T-1005.json",
+    "tier": "Hot"
+  },
+  {
+    "metadata": null,
+    "name": "T-1006.json",
+    "tier": "Hot"
+  },
+  {
+    "metadata": null,
+    "name": "T-1007.json",
+    "tier": "Hot"
+  },
+  {
+    "metadata": null,
+    "name": "T-1008.json",
+    "tier": "Hot"
+  }
+]
+$ az storage blob list --account-name stcca4q25514 -c poison --auth-mode login --include m --query "[].{name:name,tier:properties.blobTier,metadata:metadata}" -o json
+[
+  {
+    "metadata": {
+      "error": "missing fields: createdAt, channel, body"
+    },
+    "name": "T-BAD-1.json",
+    "tier": "Hot"
+  },
+  {
+    "metadata": {
+      "error": "Expecting value: line 1 column 1 (char 0)"
+    },
+    "name": "T-BAD-2.json",
+    "tier": "Hot"
+  }
+]

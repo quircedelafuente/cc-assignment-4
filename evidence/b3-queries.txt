@@ -1,0 +1,169 @@
+# Query API, served from ACI at http://9.223.54.3:8000 (requestCharge = Cosmos DB request units)
+
+$ curl -s http://9.223.54.3:8000/stats
+{
+    "byStatus": {
+        "done": 8,
+        "failed": 0,
+        "pending": 0
+    }
+}
+
+# 1. A customer's tickets: single-partition query
+$ curl -s "http://9.223.54.3:8000/tickets?customerId=C001"
+{
+    "count": 3,
+    "crossPartition": false,
+    "items": [
+        {
+            "ai": {
+                "attempts": 2,
+                "enrichedAt": "2026-12-14T17:56:28+00:00",
+                "error": null,
+                "latencyMs": 871,
+                "model": "gpt-5.4-mini-2026-03-17",
+                "passes": 1,
+                "status": "done",
+                "tokens": 189
+            },
+            "category": "account",
+            "channel": "web",
+            "createdAt": "2026-12-08T19:47:00Z",
+            "customerId": "C001",
+            "id": "T-1007",
+            "priority": "low",
+            "sentiment": "neutral",
+            "subject": "Add a second admin user",
+            "summary": "The user wants to add a second admin user to their workspace but cannot find the setting."
+        },
+        {
+            "ai": {
+                "attempts": 1,
+                "enrichedAt": "2026-12-14T17:55:29+00:00",
+                "error": null,
+                "latencyMs": 819,
+                "model": "gpt-5.4-mini-2026-03-17",
+                "passes": 1,
+                "status": "done",
+                "tokens": 209
+            },
+            "category": "account",
+            "channel": "chat",
+            "createdAt": "2026-12-03T16:40:00Z",
+            "customerId": "C001",
+            "id": "T-1002",
+            "priority": "high",
+            "sentiment": "negative",
+            "subject": "Cannot log in after password reset",
+            "summary": "User cannot log in after a password reset because the account is locked and needs urgent access for a client demo."
+        },
+        {
+            "ai": {
+                "attempts": 1,
+                "enrichedAt": "2026-12-14T17:55:28+00:00",
+                "error": null,
+                "latencyMs": 2119,
+                "model": "gpt-5.4-mini-2026-03-17",
+                "passes": 1,
+                "status": "done",
+                "tokens": 195
+            },
+            "category": "billing",
+            "channel": "email",
+            "createdAt": "2026-12-01T09:14:00Z",
+            "customerId": "C001",
+            "id": "T-1001",
+            "priority": "high",
+            "sentiment": "negative",
+            "subject": "Charged twice for December",
+            "summary": "Customer was charged twice for the December subscription and requests an immediate refund for the duplicate payment."
+        }
+    ],
+    "requestCharge": 2.89
+}
+
+# 2. One ticket: point read (customerId is the partition key)
+$ curl -s "http://9.223.54.3:8000/tickets/T-1003?customerId=C002"
+{
+    "item": {
+        "ai": {
+            "attempts": 1,
+            "enrichedAt": "2026-12-14T17:55:30+00:00",
+            "error": null,
+            "latencyMs": 1374,
+            "model": "gpt-5.4-mini-2026-03-17",
+            "passes": 1,
+            "status": "done",
+            "tokens": 210
+        },
+        "category": "shipping",
+        "channel": "email",
+        "createdAt": "2026-12-04T11:02:00Z",
+        "customerId": "C002",
+        "id": "T-1003",
+        "priority": "medium",
+        "sentiment": "negative",
+        "subject": "Order 55812 still not delivered",
+        "summary": "Customer says order 55812 was due Monday but tracking has stayed in transit for six days and asks for its location."
+    },
+    "requestCharge": 1.0
+}
+
+# 3. By category: cross-partition query
+$ curl -s "http://9.223.54.3:8000/tickets?category=shipping"
+{
+    "count": 2,
+    "crossPartition": true,
+    "items": [
+        {
+            "ai": {
+                "attempts": 2,
+                "enrichedAt": "2026-12-14T17:56:48+00:00",
+                "error": null,
+                "latencyMs": 983,
+                "model": "gpt-5.4-mini-2026-03-17",
+                "passes": 1,
+                "status": "done",
+                "tokens": 185
+            },
+            "category": "shipping",
+            "channel": "email",
+            "createdAt": "2026-12-09T07:55:00Z",
+            "customerId": "C004",
+            "id": "T-1008",
+            "priority": "high",
+            "sentiment": "negative",
+            "subject": "Package arrived damaged",
+            "summary": "The monitor arrived with a cracked screen and crushed box, and the customer is requesting a replacement with photos attached."
+        },
+        {
+            "ai": {
+                "attempts": 1,
+                "enrichedAt": "2026-12-14T17:55:30+00:00",
+                "error": null,
+                "latencyMs": 1374,
+                "model": "gpt-5.4-mini-2026-03-17",
+                "passes": 1,
+                "status": "done",
+                "tokens": 210
+            },
+            "category": "shipping",
+            "channel": "email",
+            "createdAt": "2026-12-04T11:02:00Z",
+            "customerId": "C002",
+            "id": "T-1003",
+            "priority": "medium",
+            "sentiment": "negative",
+            "subject": "Order 55812 still not delivered",
+            "summary": "Customer says order 55812 was due Monday but tracking has stayed in transit for six days and asks for its location."
+        }
+    ],
+    "requestCharge": 2.87
+}
+
+# 4. Without the partition key a point read is refused, by design
+$ curl -s -i "http://9.223.54.3:8000/tickets/T-1003"
+HTTP/1.1 400 BAD REQUEST
+Content-Type: application/json
+
+{"error":"customerId is required: it is the partition key"}

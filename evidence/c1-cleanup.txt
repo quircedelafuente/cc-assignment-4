@@ -1,0 +1,14 @@
+# Clean-up after the evidence was captured
+# (the commands in infra/destroy.sh)
+$ az group delete -n rg-cc-a4-quirce --yes
+$ az group exists -n rg-cc-a4-quirce
+false
+# Azure OpenAI accounts are soft-deleted for 48 h; purge it so nothing lingers
+$ az cognitiveservices account list-deleted --query "[].name" -o tsv
+aoai-cc-a4-q25514
+$ az cognitiveservices account purge -l swedencentral -g rg-cc-a4-quirce -n aoai-cc-a4-q25514
+(purged)
+$ az cognitiveservices account list-deleted --query "[?contains(name,'cc-a4')].name" -o tsv
+(empty: nothing left)
+$ az resource list --query "[?contains(id,'cc-a4')].name" -o tsv
+(empty: nothing left)
