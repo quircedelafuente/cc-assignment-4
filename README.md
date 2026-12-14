@@ -26,9 +26,9 @@ flowchart LR
     IN --> W
     W -->|bad file + reason| PO[(Blob: poison<br/>deleted after 90 d)]
     W -->|move when done| PR[(Blob: processed<br/>Cool at 30 d, Archive at 180 d)]
-    W -->|1. upsert fields, ai.status=pending| DB[(Cosmos DB NoSQL<br/>serverless · pk /customerId)]
-    W -->|2. classify + summarise<br/>retry on 429 / 5xx / timeout| AI[Azure OpenAI<br/>gpt-5.4-mini · 3 RPM / 3K TPM]
-    W -->|3. update item, ai.status=done| DB
+    W -->|"1) upsert fields, ai.status=pending"| DB[(Cosmos DB NoSQL<br/>serverless · pk /customerId)]
+    W -->|"2) classify + summarise<br/>retry on 429 / 5xx / timeout"| AI[Azure OpenAI<br/>gpt-5.4-mini · 3 RPM / 3K TPM]
+    W -->|"3) update item, ai.status=done"| DB
     C[Client] -->|GET /tickets ...| API
     API -->|read only, never calls AI| DB
 ```
@@ -123,7 +123,7 @@ One container, `support/tickets`. An item is one ticket:
   "id": "T-1001", "customerId": "C001", "createdAt": "2026-12-01T09:14:00Z", "month": "2026-12",
   "channel": "email", "subject": "...", "body": "...",
   "category": "billing", "priority": "high", "sentiment": "negative", "summary": "...",
-  "ai": { "status": "done", "passes": 1, "attempts": 1, "latencyMs": 2290, "tokens": 177,
+  "ai": { "status": "done", "passes": 1, "attempts": 1, "latencyMs": 2119, "tokens": 195,
           "model": "gpt-5.4-mini-2026-03-17", "enrichedAt": "..." }
 }
 ```
@@ -141,8 +141,9 @@ common query, a customer's history, a fan-out instead.
 **Indexing policy, also deliberate.** Cosmos indexes every path by default, and every
 indexed path costs request units on every write. `infra/indexing.json` excludes `body` and
 `summary`, the two long free-text fields no query filters on, and adds a composite index on
-`(category ASC, createdAt DESC)`, which the dashboard's `WHERE category = … ORDER BY
-createdAt DESC` needs.
+`(category ASC, createdAt DESC)` for the dashboard query, which is written as `WHERE category
+= @k ORDER BY category ASC, createdAt DESC` so that its `ORDER BY` matches the composite
+index path for path (the filter fixes `category`, so the order is still newest first).
 
 **Serverless**, because the load is a few tickets a minute with long idle gaps: it bills
 per request unit used and nothing while idle, where provisioned throughput bills its
@@ -166,6 +167,19 @@ Cosmos DB, and each response includes the request units the query was charged:
 | `GET /tickets?category=billing` | cross-partition |
 | `GET /stats` | counts by AI status |
 
+`requestCharge` is read from the SDK's last-response headers on the shared container client.
+For a query that needs several pages it is the charge of the last page, and with eight
+waitress threads (and the worker's poll) sharing the client it could belong to a concurrent
+call. The evidence queries were run one at a time, each fitting in one page, so the figures
+in `b3-queries.txt` are the charges of those queries; at load they should be read per page,
+from the response object, not from shared state.
+
+*Out of scope: authentication on the API.* The API answers anyone who can reach the public
+IP and trusts the `customerId` it is given. That is acceptable for a lab with synthetic data,
+not for real customers: in production it would sit behind Entra ID (API Management or the
+Container Apps built-in auth), take the customer from the caller's token instead of the query
+string, and have no public IP of its own.
+
 ## Part B — The AI step
 
 The worker asks a **gpt-5.4-mini** deployment (Azure OpenAI in Azure AI Foundry, *Data Zone
@@ -186,7 +200,7 @@ call deployments but not change them.
 
 ### What makes it different from the database, and what the pipeline does about it
 
-**Latency.** The first measured call took 2,290 ms. A point read on Cosmos DB costs about
+**Latency.** The first measured call took 2,119 ms (`evidence/b2-processing.txt`). A point read on Cosmos DB costs about
 1 RU and returns in milliseconds, so the AI call is hundreds of times slower. It therefore
 never sits on a request path. The query API only reads what the worker stored, and a
 ticket is written to Cosmos DB, with `ai.status = "pending"`, *before* the AI call. Ingestion
@@ -203,12 +217,13 @@ visible in the logs rather than hidden. The evidence shows this happening.
 exponential backoff. A reply that is not valid JSON or falls outside the schema is retried
 too. A 400, such as a content-filter refusal or an over-long prompt, is *not* retried,
 because it would fail identically. After five attempts the ticket is left `pending` with
-the error recorded. The next poll gives it another pass, and after three passes it is marked
-`failed`, so a ticket the service will never accept stops costing calls. Nothing is lost:
+the error recorded. `retry_pending()` gives it another pass at the end of the same poll and at
+every poll after that, and after three passes it is marked `failed`, so a ticket the service
+will never accept stops costing calls. Nothing is lost:
 the structured fields are already in the database, and the original file is in `processed`.
 
-**Idempotency.** Everything is keyed on `ticketId`: Cosmos upserts, and a blob is copied to
-its destination before it is deleted from `incoming`. If the container dies halfway, the next
+**Idempotency.** Everything is keyed on `ticketId`: Cosmos upserts, and a blob is written to
+its destination (downloaded and uploaded again) before it is deleted from `incoming`. If the container dies halfway, the next
 poll processes the same blob again. A ticket already enriched is not sent to the AI service
 a second time.
 
@@ -218,16 +233,37 @@ All captured on 14 December 2026 from the deployment in `swedencentral`.
 
 | File | Shows |
 |:--|:--|
-| [`evidence/a0-deployment.txt`](evidence/a0-deployment.txt) | Every resource; key auth off on Storage, Cosmos DB and Azure OpenAI (and a key-based call refused); partition key and indexing policy; the deployment's 3 RPM / 3,000 TPM limits; every role assignment |
-| [`evidence/b1-ingest.txt`](evidence/b1-ingest.txt) | Ten files (eight tickets, two invalid) uploaded at once with Entra auth |
+| [`evidence/a0-deployment.txt`](evidence/a0-deployment.txt) | Every resource; key auth off on Storage, Cosmos DB and Azure OpenAI (and a key-based call refused); partition key and indexing policy; the deployment's 3 RPM / 3,000 TPM limits; the Cosmos DB data-plane role assignments. The Azure RBAC assignments (storage, OpenAI, registry) are scoped to single resources, so the resource-group listing captured there came back empty; the file explains this, and they are shown working instead (image pulled, blobs written, model called, all with key auth off) |
+| [`evidence/b1-ingest.txt`](evidence/b1-ingest.txt) | Ten files (eight tickets, two invalid) uploaded at once with Entra auth; T-1009 was held back for the failure test |
 | [`evidence/b2-processing.txt`](evidence/b2-processing.txt) | Worker log: each ticket stored (9.71 RU), then enriched; four **429s waited out** for 16–19 s as `Retry-After` said; two files rejected to `poison` with the reason in metadata; the three containers afterwards |
 | [`evidence/b3-queries.txt`](evidence/b3-queries.txt) | The query API from ACI: by customer (2.89 RU), point read (1.00 RU), by category (2.87 RU), and a point read without the partition key refused |
-| [`evidence/b4-ai-failure.txt`](evidence/b4-ai-failure.txt) | **AI failure and recovery**: with a 50 ms timeout every call fails; the ticket is stored and queryable anyway, marked `pending`; once the timeout is restored the retry pass enriches it |
+| [`evidence/b4-ai-failure.txt`](evidence/b4-ai-failure.txt) | **AI failure and recovery**: with `AI_TIMEOUT=0.05` (a 50 ms timeout, set by re-running the `az container create` of `infra/deploy.sh` with that variable added) every call fails; the ticket is stored and queryable anyway, marked `pending`; once the timeout is restored the retry pass enriches it |
 | [`evidence/c1-cleanup.txt`](evidence/c1-cleanup.txt) | Resource group deleted, the soft-deleted Azure OpenAI account purged, and no `cc-a4` resource left in the subscription |
+| [`evidence/c2-quota.txt`](evidence/c2-quota.txt) | The subscription's quota for `gpt-5.4-mini` on Data Zone Standard: 200 units, the ceiling used in Part C.2 (read after clean-up) |
 
-Measured across the nine enriched tickets: **194 tokens per ticket** on average (172–210),
-AI latency **median 871 ms**, maximum 2,119 ms. A ticket costs two Cosmos writes of
-9.71 RU each, so about **19.4 RU** to ingest.
+In the evidence files, lines starting with `#` are my annotations; everything else is the
+captured output.
+
+**Code changed after the evidence run** (commit `f8df1d6`); the evidence was captured with
+the code before these changes:
+- `app/ai.py`: a reply with no content (`None`) is treated as malformed output and retried,
+  instead of raising a `TypeError` that escaped the retry loop; and the log line of the last
+  attempt says "giving up for this pass" instead of announcing a back-off that never happens
+  (the "backing off 32.3s" lines in `b4-ai-failure.txt` are from before this change).
+- `app/pipeline.py`: any unexpected error in the AI step counts as a failed pass, so it ends
+  in `failed` after three passes instead of retrying the blob on every poll; and a re-delivered
+  blob keeps the stored pass count instead of resetting it.
+- `app/api.py`: the category query orders by `category ASC, createdAt DESC` to match the
+  composite index (the run in `b3-queries.txt` used `ORDER BY createdAt DESC`); a non-numeric
+  `limit` returns 400 instead of 500; and results stop at `limit` instead of reading every page.
+
+Measured: AI latency across the nine enriched tickets **median 871 ms**, maximum 2,119 ms
+(`b2` and `b4`). Tokens, for the six tickets whose full record appears in `b3` and `b4`:
+**≈ 199 per ticket** on average (185–210). The first Cosmos write of a ticket was charged
+**9.71 RU** every time. The second write, with the enrichment, was not logged; with `summary`
+excluded from the index it should cost about the same or slightly more, and the existence check
+before the first write is a point read of about 1 RU. So ingesting a ticket costs **≈ 21 RU**,
+an estimate built on one measured write.
 
 ## Part C — Design for scale
 
@@ -241,6 +277,8 @@ The assumptions behind the arithmetic:
   history page of about ten items **≈ 5 RU** (2.89 RU measured for three), a point read of
   a 2 KB item **≈ 2 RU** (1.00 RU measured for items under 1 KB), and a fan-out query paying
   **≈ 2.9 RU per physical partition** it touches, even an empty one (2.87 RU measured on one).
+- New tickets arrive, on top of those queries, at 1 % of their rate: **500 a second**, at
+  ≈ 21 RU each (see Evidence).
 - Cosmos DB limits: a physical partition holds at most **50 GB** and serves at most
   **10,000 RU/s**; a logical partition (one key value) holds at most **20 GB**.
 
@@ -254,8 +292,9 @@ it returns, not on how big the container is:
 
 - 35,000/s × 5 RU = **175,000 RU/s**
 - 12,500/s × 2 RU = **25,000 RU/s**
+- writes: 500/s × 21 RU ≈ **10,500 RU/s**
 
-That is 200,000 RU/s, so **20 physical partitions**. Storage alone needs only 10
+That is about 210,000 RU/s, so **21 physical partitions**. Storage alone needs only 10
 (500 GB ÷ 50 GB), so throughput sets the size.
 
 *The query this makes slow: "all `billing` tickets this week", by category.* It does not
@@ -263,16 +302,24 @@ name a customer, so it must ask every physical partition. Its latency is that of
 partition, and its cost grows with the partition count, not with the result. At *P*
 partitions, 2,500/s × 2.9 RU × *P* = 7,250 *P* RU/s. Every partition added to carry it brings
 10,000 RU/s and consumes 7,250 of them again. Solving
-10,000 *P* = 200,000 + 7,250 *P* gives ***P* ≈ 73 physical partitions, ≈ 730,000 RU/s**:
-**5 % of the queries would use 73 % of the throughput**, and the container would be 3.6
-times larger than the other 95 % need. Above 3,450 category queries/s (10,000 ÷ 2.9) no
-number of partitions could serve them at all. At the list price of roughly USD 0.008 per
-100 RU/s per hour, that is the difference between about USD 11,700 and USD 42,600 a month.
+10,000 *P* = 210,000 + 7,250 *P* gives ***P* ≈ 77 physical partitions, ≈ 770,000 RU/s**:
+**5 % of the queries would use almost three quarters of the throughput** (7,250 × 77 ≈
+558,000 RU/s), and the container would be 3.7 times larger than everything else needs. Above
+3,450 category queries/s (10,000 ÷ 2.9) no number of partitions could serve them at all. At
+the list price for provisioned throughput of roughly USD 0.008 per 100 RU/s per hour (730
+hours a month), that is the difference between about **USD 12,300 and USD 45,000 a month**.
+Autoscale, suggested below for the daily cycle, costs 1.5 times that rate on each hour's
+peak: up to about USD 18,400 and USD 67,500 if the peak held all month. It only pays off
+if the average hour runs below two thirds of the peak.
+
 The fix is not a different key for the main container, because that would make the 95 %
-fan out instead. It is a small second container partitioned by `/category` (or
-`/category`+day), kept up to date from the first one's change feed. That turns the
-dashboard into a single-partition query at the price of a few seconds of staleness and a
-second write per ticket.
+fan out instead. It is a small second container for the dashboard, kept up to date from the
+first one's change feed, with a **synthetic key `category#day`** (for example
+`billing#2026-12-14`). `/category` alone would not work: five values for 500 GB is about
+100 GB per key, five times the 20 GB logical-partition limit, and all writes of a category
+would land on one key. Per day, a key holds one category's tickets for 24 hours, far below
+20 GB at this volume, and "all `billing` tickets this week" reads seven keys instead of
+every partition. The price is a few seconds of staleness and a second write per ticket.
 
 *Why not `ticketId`?* It is unique and spreads perfectly, but then every customer history
 becomes the fan-out: 35,000/s × 2.9 RU × *P*, which no partition count can carry.
@@ -282,6 +329,10 @@ physical partition's 10,000 RU/s (≈ 2,000 history queries/s at 5 RU). One larg
 with 4 % of 250 million tickets would hit the first limit. The hierarchical key
 `[/customerId, /month]` lifts both. A customer's data can then span partitions, while a query
 that names the customer and a month range still goes only to that customer's partitions.
+Two costs come with it. A container's partition key cannot be changed in place, so the move
+means a new container and a migration (a copy job or a change-feed copy) while both are
+live. And a point read then needs the full key, customer *and* month: the API's
+`GET /tickets/<id>` would have to take the month, or the ticket id would have to carry it.
 
 *Not serverless any more.* Serverless suits today's few tickets a minute. At hundreds of
 thousands of RU/s the container needs provisioned throughput, with autoscale for the daily
@@ -293,19 +344,33 @@ What each component can absorb, per ticket ingested (measured figures from the e
 
 | Component | Limit | Cost per ticket | Tickets per second |
 |:--|:--|:--|--:|
-| **Azure OpenAI, this deployment** | **3 requests/min**, 3,000 tokens/min | 1 request, 194 tokens | **0.05** (RPM binds: 3/min; TPM would allow 15/min) |
-| Azure OpenAI at this subscription's quota ceiling for the model | 200 units = 200 requests/min, 200,000 tokens/min | same | 3.3 |
+| **Azure OpenAI, this deployment** | **3 requests/min**, 3,000 tokens/min (`a0`) | 1 request, ≈ 199 tokens | **0.05** (RPM binds: 3/min; TPM would allow 15/min) |
+| Azure OpenAI at this subscription's quota ceiling for the model | 200 units (`c2-quota.txt`) = 200 requests/min, 200,000 tokens/min | same | 3.3 |
 | One worker (sequential) | median 871 ms AI call + ~0.1 s storage and database | — | ≈ 1 |
-| Cosmos DB, per physical partition | 10,000 RU/s | ≈ 19.4 RU (two writes) | ≈ 515 |
-| Blob Storage account | ≈ 20,000 requests/s | ≈ 5 requests (put, list, get, copy, delete) | ≈ 4,000 |
+| Cosmos DB, per physical partition (provisioned) | 10,000 RU/s | ≈ 21 RU (a point read and two writes) | ≈ 475 |
+| Blob Storage account | ≈ 20,000 requests/s | ≈ 6 requests (upload, list, get, get again to move it, put, delete) | ≈ 3,300 |
 
-**The AI deployment saturates first, at 3 requests a minute today and at 200 a minute,
-about 3.3 tickets a second, even with the subscription's whole quota for this model.** That
-is roughly 150 times below what one Cosmos partition can write. The evidence shows the
+**Today the AI deployment saturates first, at 3 requests a minute.** The evidence shows the
 ceiling: from the fifth ticket of the batch onwards, every call met a 429 and waited 16–19
-seconds. If 1 % of the 50,000 requests a second were new tickets (500/s), enrichment would
-need 30,000 requests a minute, 150 times the quota. The read side never reaches the AI
-service, and its limit is the RU budget computed in C.1.
+seconds. Raise the deployment to the subscription's whole quota for this model and the
+order changes: **the single sequential worker binds next, at about one ticket a second**,
+because it waits for each AI call before starting the next. Running three or four workers
+in parallel lifts that, and then **the AI quota binds for good, at 200 requests a minute,
+3.3 tickets a second**: about 140 times below what one Cosmos partition can write. At
+500 new tickets a second, enrichment would need 30,000 requests a minute, 150 times the
+quota.
+
+The read side never reaches the AI service. Its limits are the RU budget computed in C.1
+and the API process itself, which today shares one container with the worker:
+
+| Component | Limit | Queries per second |
+|:--|:--|--:|
+| Query API, one instance (waitress, 8 threads) | 8 requests in flight × ≈ 10 ms per Cosmos round trip; an estimate, not measured | ≈ 800 per instance |
+
+50,000 queries a second would need **about 63 instances** at that rate, more once Python's
+own overhead is counted. So the API has to move out of the worker's container group into its
+own service that scales on request count (Container Apps or App Service), while the worker
+scales on backlog: the two have nothing in common at scale but the database.
 
 ### 3. A pattern that helps: an event-driven queue
 
@@ -322,7 +387,11 @@ workers in Container Apps scaled on queue length.
 - **Polling goes away.** No list call every ten seconds, which costs requests and grows with
   the backlog, and no up-to-ten-second delay before work starts.
 - **Retries come from the platform.** The visibility timeout and dequeue count give retries,
-  and a poison queue takes failures, replacing the `passes` counter I wrote myself.
+  and a poison queue takes failures, replacing the `passes` counter I wrote myself. The
+  visibility timeout has to be longer than one ticket's worst case (five attempts with
+  back-off, up to about three minutes here: five 30-second timeouts plus about 30 seconds
+  of back-off), or the message reappears while
+  it is still being worked on and a second worker pays for the same AI call.
 - **Scaling out stops being unsafe.** The queue hands each message to one worker at a time,
   so two pollers no longer process the same blob.
 
@@ -334,25 +403,28 @@ workers in Container Apps scaled on queue length.
   is idle.
 - **Consistency.** Delivery is at-least-once, so a ticket can be processed twice. My upserts
   keyed on `ticketId`, and the "already enriched" check, make a duplicate harmless to the
-  data. Two workers racing on the same message can still both pay for an AI call, about 194
+  data. Two workers racing on the same message can still both pay for an AI call, about 200
   tokens each time.
 - **Complexity.** There is an Event Grid subscription, a queue and a poison queue to
-  provision, permission and, above all, monitor: a poison queue nobody watches is silent data
-  loss. Ordering is not guaranteed either.
+  provision, permission and monitor. To stay keyless, Event Grid delivers with its system
+  topic's managed identity (*Storage Queue Data Message Sender* on the queue) and the workers'
+  identity gets *Storage Queue Data Message Processor*. A poison queue nobody watches is
+  silent data loss. Ordering is not guaranteed either.
 - **Money.** Small next to the tokens: queue operations and events cost fractions of a cent
   per thousand. The more expensive part is the worker instances that scaling now makes
   possible.
 
 ### 4. Placement: does anything belong at the edge?
 
-**No.** Session 2 put a task at the edge when one of three things held:
+**No.** Session 2 placed a task by its latency budget (cloud 20–100 ms, fog 5–20 ms, edge
+under 5 ms) and gave two different reasons to move it to the edge:
 
-- a deadline shorter than the round trip to a region, like stopping a turbine within
-  milliseconds;
-- data too large to ship;
-- the need to keep working disconnected.
+- **latency**: a deadline shorter than the round trip to a region, like stopping a turbine
+  within milliseconds;
+- **bandwidth**: data too large, or too costly, to ship.
 
-None holds here:
+A third reason often given is the need to keep working disconnected. None of the three holds
+here:
 
 - **Deadline.** Tickets are written by people and answered in minutes or hours. The round
   trip from Spain to `swedencentral` is tens of milliseconds, invisible next to the median
