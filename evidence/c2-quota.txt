@@ -1,0 +1,6 @@
+# Quota for gpt-5.4-mini, Data Zone Standard, in this subscription (read after clean-up, 2026-12-14T18:26Z)
+# One unit = 1,000 tokens/min; for this model each unit also gives 1 request/min (a0: 3 units -> 3 RPM / 3,000 TPM).
+$ az cognitiveservices usage list -l swedencentral --query "[?name.value=='OpenAI.DataZoneStandard.gpt-5.4-mini'].{name:name.value,scope:scopeId,current:currentValue,limit:limit}" -o table
+Name                                  Scope    Current    Limit
+------------------------------------  -------  ---------  -------
+OpenAI.DataZoneStandard.gpt-5.4-mini  eur      0.0        200.0

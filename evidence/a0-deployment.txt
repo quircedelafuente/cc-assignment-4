@@ -1,5 +1,8 @@
 # Deployment: what exists and how it is secured (captured 14 Dec 2026)
 $ az resource list -g rg-cc-a4-quirce --query "[].{name:name,type:type,location:location}" -o table
+# (Note added afterwards: the Type column of this table was trimmed in the capture. The types are
+#  user-assigned identity, storage account, Cosmos DB account, Azure OpenAI account, container
+#  registry and container group, in that order.)
 Name                 Location
 -------------------  -------------
 id-cc-a4             swedencentral
@@ -90,6 +93,13 @@ $ az cognitiveservices account deployment show -g rg-cc-a4-quirce -n aoai-cc-a4-
 }
 
 $ az role assignment list -g rg-cc-a4-quirce --query "[].{role:roleDefinitionName,principalType:principalType,scope:scope}" -o table
+# (Note added afterwards: this returned no rows. `az role assignment list -g` only lists assignments
+#  made at resource-group scope, and infra/deploy.sh scopes each Azure RBAC role to a single resource:
+#  Storage Blob Data Contributor on the storage account, Cognitive Services OpenAI User on the
+#  Azure OpenAI account, AcrPull on the registry. `--all` or `--scope <resource id>` would have
+#  listed them; that query was not captured before the resource group was deleted. They are shown
+#  working instead: with key auth off everywhere, the identity pulled the image (container running,
+#  below), wrote and moved blobs and called the model (b2-processing.txt).)
 
 
 $ az cosmosdb sql role assignment list -g rg-cc-a4-quirce -a cosmos-cc-a4-q25514 --query "[].{role:roleDefinitionId,scope:scope}" -o table

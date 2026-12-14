@@ -1,4 +1,6 @@
 # Ingest: all ten sample files uploaded at once, with my Entra identity (no key)
+# (Note added afterwards: ten = eight valid tickets and two invalid files. T-1009, the ninth valid
+#  ticket in sample-data/, was held back and uploaded alone for the failure test in b4-ai-failure.txt.)
 2026-12-14T17:55:24Z
 $ az storage blob upload-batch --account-name stcca4q25514 -d incoming -s sample-data --auth-mode login -o table
 

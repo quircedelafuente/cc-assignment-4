@@ -7,8 +7,8 @@ false
 $ az cognitiveservices account list-deleted --query "[].name" -o tsv
 aoai-cc-a4-q25514
 $ az cognitiveservices account purge -l swedencentral -g rg-cc-a4-quirce -n aoai-cc-a4-q25514
-(purged)
+# (no output: purge prints nothing on success; the next command confirms it)
 $ az cognitiveservices account list-deleted --query "[?contains(name,'cc-a4')].name" -o tsv
-(empty: nothing left)
+# (no output: nothing left)
 $ az resource list --query "[?contains(id,'cc-a4')].name" -o tsv
-(empty: nothing left)
+# (no output: nothing left)

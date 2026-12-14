@@ -1,5 +1,7 @@
 # AI failure and recovery
 # The same container group was re-created with AI_TIMEOUT=0.05 (a 50 ms read timeout), so every AI call times out.
+# (How: the `az container create` command in infra/deploy.sh was run again with AI_TIMEOUT=0.05 added to
+#  --environment-variables; config.py reads AI_TIMEOUT as the per-call read timeout in seconds.)
 # Ticket T-1009 is uploaded. It is stored at once; the AI step fails and the ticket is parked as pending.
 
 $ az container logs -g rg-cc-a4-quirce -n aci-cc-a4      # degraded container
@@ -16,8 +18,10 @@ $ az container logs -g rg-cc-a4-quirce -n aci-cc-a4      # degraded container
 2026-12-14 17:58:50,299 ai WARNING AI call failed: APITimeoutError (attempt 2/5), backing off 4.2s
 2026-12-14 17:58:54,611 ai WARNING AI call failed: APITimeoutError (attempt 3/5), backing off 8.3s
 
-# (The last line of each pass says "backing off" but the pass ends there; the next pass,
-#  started at 17:58:47, was cut short when the container group was replaced.)
+# (The 5/5 line says "backing off 32.3s", but no wait follows the last attempt: the pass gives up
+#  at once, as the next line's timestamp shows. The second pass, started in the same poll at
+#  17:58:47 by retry_pending(), was cut short when the container group was replaced. The wording of
+#  that log line was fixed in the code after this run; see the README.)
 
 # While the AI service is unavailable the ticket is already queryable, without enrichment
 $ curl -s "http://9.223.54.3:8000/tickets/T-1009?customerId=C002"
