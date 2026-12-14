@@ -1,0 +1,17 @@
+.git
+.gitignore
+.venv
+__pycache__/
+*.pyc
+.env
+*.log
+infra/.env
+README.md
+evidence/
+.env.*
+*.pem
+*.key
+Dockerfile*
+.dockerignore
+sample-data/
+infra/
