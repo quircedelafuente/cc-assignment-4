@@ -1,0 +1,13 @@
+{
+  "indexingMode": "consistent",
+  "automatic": true,
+  "includedPaths": [ { "path": "/*" } ],
+  "excludedPaths": [
+    { "path": "/body/?" },
+    { "path": "/summary/?" },
+    { "path": "/\"_etag\"/?" }
+  ],
+  "compositeIndexes": [
+    [ { "path": "/category", "order": "ascending" }, { "path": "/createdAt", "order": "descending" } ]
+  ]
+}

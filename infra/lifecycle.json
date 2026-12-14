@@ -1,0 +1,25 @@
+{
+  "rules": [
+    {
+      "enabled": true,
+      "name": "processed-cool-then-archive",
+      "type": "Lifecycle",
+      "definition": {
+        "filters": { "blobTypes": ["blockBlob"], "prefixMatch": ["processed/"] },
+        "actions": { "baseBlob": {
+          "tierToCool": { "daysAfterModificationGreaterThan": 30 },
+          "tierToArchive": { "daysAfterModificationGreaterThan": 180 }
+        } }
+      }
+    },
+    {
+      "enabled": true,
+      "name": "poison-expire",
+      "type": "Lifecycle",
+      "definition": {
+        "filters": { "blobTypes": ["blockBlob"], "prefixMatch": ["poison/"] },
+        "actions": { "baseBlob": { "delete": { "daysAfterModificationGreaterThan": 90 } } }
+      }
+    }
+  ]
+}
