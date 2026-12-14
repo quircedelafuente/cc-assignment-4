@@ -10,6 +10,7 @@ is visible, not asserted.
 """
 import logging
 import threading
+from itertools import islice
 
 from azure.core.exceptions import ResourceNotFoundError
 from flask import Flask, jsonify, request
@@ -38,26 +39,34 @@ def healthz():
 def list_tickets():
     customer = request.args.get("customerId")
     category = request.args.get("category")
-    limit = min(int(request.args.get("limit", 50)), 200)
+    try:
+        limit = max(1, min(int(request.args.get("limit", 50)), 200))
+    except ValueError:
+        return jsonify(error="limit must be an integer"), 400
     if customer:
         query = "SELECT * FROM t WHERE t.customerId = @c ORDER BY t.createdAt DESC"
         params = [{"name": "@c", "value": customer}]
         if category:
             query = query.replace("ORDER BY", "AND t.category = @k ORDER BY")
             params.append({"name": "@k", "value": category})
-        items = list(pipeline.tickets.query_items(query, parameters=params,
-                                                  partition_key=customer, max_item_count=limit))
+        items = list(islice(pipeline.tickets.query_items(
+            query, parameters=params, partition_key=customer, max_item_count=limit), limit))
         cross = False
     elif category:
-        query = "SELECT * FROM t WHERE t.category = @k ORDER BY t.createdAt DESC"
-        items = list(pipeline.tickets.query_items(
+        # ORDER BY both paths, so the query is served by the composite index
+        # (category ASC, createdAt DESC) in infra/indexing.json; category is fixed by the filter.
+        query = ("SELECT * FROM t WHERE t.category = @k "
+                 "ORDER BY t.category ASC, t.createdAt DESC")
+        items = list(islice(pipeline.tickets.query_items(
             query, parameters=[{"name": "@k", "value": category}],
-            enable_cross_partition_query=True, max_item_count=limit))
+            enable_cross_partition_query=True, max_item_count=limit), limit))
         cross = True
     else:
         return jsonify(error="give customerId and/or category"), 400
-    return jsonify(count=len(items[:limit]), crossPartition=cross,
-                   requestCharge=pipeline.last_charge(), items=[slim(i) for i in items[:limit]])
+    # requestCharge is read from the client's last response headers: the charge of the last
+    # page fetched, and with several waitress threads it can belong to a concurrent request.
+    return jsonify(count=len(items), crossPartition=cross,
+                   requestCharge=pipeline.last_charge(), items=[slim(i) for i in items])
 
 
 @app.get("/tickets/<ticket_id>")

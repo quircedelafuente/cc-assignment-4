@@ -10,7 +10,7 @@ Steps 2 and 3 are separate on purpose: the database write never waits on, or is 
 the AI service. Tickets the AI step could not enrich stay "pending" and are retried on a
 later pass, up to AI_MAX_PASSES, then marked "failed" so they stop costing calls.
 
-Everything is idempotent per ticketId (upsert, copy-then-delete), so a crash halfway
+Everything is idempotent per ticketId (upsert, write-then-delete), so a crash halfway
 through just means the same blob is processed again on the next poll.
 """
 import json
@@ -83,7 +83,10 @@ def enrich_item(item: dict) -> dict:
         log.info("ticket %s enriched: %s/%s/%s in %d ms (%d attempt(s))", item["id"],
                  item["category"], item["priority"], item["sentiment"],
                  result["latencyMs"], result["attempts"])
-    except ai.AIUnavailable as err:
+    except Exception as err:   # AIUnavailable, or anything unexpected: count it as a failed pass
+        if not isinstance(err, ai.AIUnavailable):
+            log.exception("ticket %s: unexpected error in the AI step", item["id"])
+            err = f"{type(err).__name__}: {err}"
         final = item["ai"]["passes"] >= config.AI_MAX_PASSES
         item["ai"].update(status="failed" if final else "pending", error=str(err),
                           lastTriedAt=now())
@@ -105,6 +108,8 @@ def process_blob(name: str) -> None:
         existing = tickets.read_item(item["id"], partition_key=item["customerId"])
         if existing.get("ai", {}).get("status") == "done":
             item = existing           # already enriched: a re-delivered blob costs no AI call
+        elif existing.get("ai"):
+            item["ai"] = existing["ai"]   # keep the pass count, so a re-delivered blob cannot reset it
     except ResourceNotFoundError:
         pass
     tickets.upsert_item(item)

@@ -70,7 +70,11 @@ def _retry_after(err: APIStatusError) -> float | None:
     return None
 
 
-def _validate(raw: str) -> dict:
+def _validate(raw: str | None) -> dict:
+    if not isinstance(raw, str) or not raw.strip():
+        # A reasoning model that spends its whole completion budget on reasoning, or a
+        # filtered reply, comes back with no content at all.
+        raise ValueError("model returned no content")
     data = json.loads(raw)
     if not isinstance(data, dict):
         raise ValueError(f"model output is not a JSON object: {raw[:200]}")
@@ -85,6 +89,13 @@ def _validate(raw: str) -> dict:
     if out["sentiment"] not in SENTIMENTS or out["priority"] not in PRIORITIES or not out["summary"]:
         raise ValueError(f"model output outside the schema: {raw[:200]}")
     return out
+
+
+def _next(attempt: int, wait: float, why: str = "") -> str:
+    """Log suffix: the wait before the next attempt, or that this was the last one."""
+    if attempt < config.AI_MAX_ATTEMPTS:
+        return f", retrying in {wait:.1f}s{why}"
+    return ", giving up for this pass"
 
 
 def enrich(subject: str, body: str) -> dict:
@@ -110,28 +121,28 @@ def enrich(subject: str, body: str) -> dict:
         except RateLimitError as err:
             wait = _retry_after(err) or 2 ** attempt
             wait += random.uniform(0, 1)
-            log.warning("429 rate limited (attempt %d/%d), waiting %.1fs as Retry-After says",
-                        attempt, config.AI_MAX_ATTEMPTS, wait)
+            log.warning("429 rate limited (attempt %d/%d)%s", attempt, config.AI_MAX_ATTEMPTS,
+                        _next(attempt, wait, " as Retry-After says"))
             last_error = "429 rate limited"
         except BadRequestError as err:
             # A 400 (content filter, prompt too long) will fail the same way every time.
             raise AIUnavailable(f"400 not retryable: {err.message}") from err
         except (APITimeoutError, APIConnectionError) as err:
             wait = 2 ** attempt + random.uniform(0, 1)
-            log.warning("AI call failed: %s (attempt %d/%d), backing off %.1fs",
-                        type(err).__name__, attempt, config.AI_MAX_ATTEMPTS, wait)
+            log.warning("AI call failed: %s (attempt %d/%d)%s", type(err).__name__, attempt,
+                        config.AI_MAX_ATTEMPTS, _next(attempt, wait))
             last_error = type(err).__name__
         except APIStatusError as err:
             if err.status_code < 500:
                 raise AIUnavailable(f"{err.status_code} not retryable: {err.message}") from err
             wait = 2 ** attempt + random.uniform(0, 1)
-            log.warning("AI service %d (attempt %d/%d), backing off %.1fs",
-                        err.status_code, attempt, config.AI_MAX_ATTEMPTS, wait)
+            log.warning("AI service %d (attempt %d/%d)%s", err.status_code, attempt,
+                        config.AI_MAX_ATTEMPTS, _next(attempt, wait))
             last_error = f"{err.status_code} from service"
-        except (ValueError, KeyError) as err:
+        except (ValueError, KeyError, TypeError, IndexError, AttributeError) as err:
             wait = 1.0
-            log.warning("model output rejected: %s (attempt %d/%d)", err, attempt,
-                        config.AI_MAX_ATTEMPTS)
+            log.warning("model output rejected: %s (attempt %d/%d)%s", err, attempt,
+                        config.AI_MAX_ATTEMPTS, _next(attempt, wait))
             last_error = "malformed model output"
         if attempt < config.AI_MAX_ATTEMPTS:
             time.sleep(wait)
