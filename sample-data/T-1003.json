@@ -1,0 +1,8 @@
+{
+  "ticketId": "T-1003",
+  "customerId": "C002",
+  "createdAt": "2026-12-04T11:02:00Z",
+  "channel": "email",
+  "subject": "Order 55812 still not delivered",
+  "body": "Order 55812 was supposed to arrive on Monday. Tracking has said 'in transit' for six days. Can you tell me where it is?"
+}

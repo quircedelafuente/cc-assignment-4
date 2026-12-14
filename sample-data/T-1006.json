@@ -1,0 +1,8 @@
+{
+  "ticketId": "T-1006",
+  "customerId": "C003",
+  "createdAt": "2026-12-07T10:05:00Z",
+  "channel": "chat",
+  "subject": "Change the billing address on invoices",
+  "body": "Our company moved offices. Please update the billing address on future invoices to Calle Mayor 12, Segovia."
+}

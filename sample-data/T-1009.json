@@ -1,0 +1,8 @@
+{
+  "ticketId": "T-1009",
+  "customerId": "C002",
+  "createdAt": "2026-12-10T12:12:00Z",
+  "channel": "email",
+  "subject": "Refund for cancelled order 55990",
+  "body": "I cancelled order 55990 within the 14-day window two weeks ago but have not received the refund of 129 EUR. Please confirm when it will be processed."
+}

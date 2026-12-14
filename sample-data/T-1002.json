@@ -1,0 +1,8 @@
+{
+  "ticketId": "T-1002",
+  "customerId": "C001",
+  "createdAt": "2026-12-03T16:40:00Z",
+  "channel": "chat",
+  "subject": "Cannot log in after password reset",
+  "body": "I reset my password yesterday and now the app says my account is locked. I have a client demo in two hours and cannot access my dashboards."
+}

@@ -1,0 +1,8 @@
+{
+  "ticketId": "T-1001",
+  "customerId": "C001",
+  "createdAt": "2026-12-01T09:14:00Z",
+  "channel": "email",
+  "subject": "Charged twice for December",
+  "body": "Hi, my card was charged twice for the December subscription (2 x 49 EUR). Please refund the duplicate payment as soon as possible, this is the second time it happens."
+}

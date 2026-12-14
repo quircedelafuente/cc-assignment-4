@@ -1,0 +1,8 @@
+{
+  "ticketId": "T-1005",
+  "customerId": "C003",
+  "createdAt": "2026-12-06T13:21:00Z",
+  "channel": "email",
+  "subject": "API returns 500 on bulk upload",
+  "body": "Since this morning POST /v2/items/bulk returns HTTP 500 for any payload over 2 MB. Smaller payloads work. This blocks our nightly import."
+}

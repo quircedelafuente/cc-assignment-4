@@ -1,0 +1,8 @@
+{
+  "ticketId": "T-1007",
+  "customerId": "C001",
+  "createdAt": "2026-12-08T19:47:00Z",
+  "channel": "web",
+  "subject": "Add a second admin user",
+  "body": "How do I give my colleague admin rights on our workspace? I could not find the option in settings."
+}
